@@ -285,10 +285,16 @@ std::string Database::open(bool wait, bool memory, bool tty, bool readonly) {
   int ret;
 
   while (true) {
-    const char *target = memory                                       ? ":memory:"
-                         : imp->access == DbAccess::ReadOnlyImmutable ? "file:wake.db?immutable=1"
-                                                                      : "wake.db";
-    int open_flags = flags | (imp->access == DbAccess::ReadOnlyImmutable ? SQLITE_OPEN_URI : 0);
+    int open_flags = flags;
+    const char *target;
+    if (memory) {
+      target = ":memory:";
+    } else if (imp->access == DbAccess::ReadOnlyImmutable) {
+      target = "file:wake.db?immutable=1";
+      open_flags |= SQLITE_OPEN_URI;
+    } else {
+      target = "wake.db";
+    }
     ret = sqlite3_open_v2(target, &imp->db, open_flags, 0);
     if (ret != SQLITE_OK) {
       if (!imp->db) return "sqlite3_open: out of memory";
@@ -330,9 +336,12 @@ std::string Database::open(bool wait, bool memory, bool tty, bool readonly) {
     }
 
     if (readonly && !memory) {
-      // immutable=1 ignores any live -wal content, so this fallback reads only checkpointed
-      // main-file state; this is acceptable for brief inspection, but risks stale or even corrupted
-      // results if the database is held open while another instance writes to it.
+      // The most consistent way of validating that we can read a database without running into
+      // read-only permission errors from the WAL/SHM is to actually just read something from it.
+      // If we can't, then we can use the `immutable=1` flag to sidestep those files... at the risk
+      // of stale or even corrupted results if the database is held open while another instance
+      // writes to it; that workaround obviously needs to be a last resort.
+      // Using `sqlite_master` instead of `sqlite_schema` for (ancient) legacy support.
       int prc = sqlite3_exec(imp->db, "select 1 from sqlite_master limit 1;", 0, 0, nullptr);
       if (imp->access == DbAccess::ReadOnly && (prc & 0xff) == SQLITE_READONLY) {
         close_db(this);
