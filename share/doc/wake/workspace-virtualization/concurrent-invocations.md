@@ -17,8 +17,9 @@ builds:
 
 | Option        | Description                                                          |
 | ------------- | -------------------------------------------------------------------- |
-| `--history`   | Report the command-line history of all wake commands, including completed and in-flight runs. |
-| `--ps`        | Show jobs currently running in active wake builds, grouped by run. Each job lists its id, elapsed time (or `[queued]` if not yet started), and label. |
+| `--history`   | Report the run IDs and command-line history of all wake commands, including completed and in-flight runs. |
+| `--ps`        | Show jobs currently running in active wake builds, grouped by run. Each job lists its id, elapsed time (or `[queued]` if not yet started), and label. Combine with `--run-id RUN`, `--last`, `--last-executed`, or `--history` to inspect finished jobs from historical or specific runs. |
+| `--run-id RUN` | Capture jobs executed by the specified run ID (comma-separated or repeatable). |
 | `--attach JOB` | Open a shell in a running FUSE-sandboxed job's live workspace view. |
 
 For details on attaching to a job and using its host-visible FUSE workspace,
