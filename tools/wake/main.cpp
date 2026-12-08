@@ -217,6 +217,7 @@ void hide_internal_jobs(std::vector<std::vector<std::string>> &out) {
 }
 
 static std::string format_duration(int64_t nanos) {
+  if (nanos < 0) nanos = 0;
   using namespace std::chrono;
   auto total = duration_cast<seconds>(nanoseconds(nanos));
 
@@ -233,21 +234,27 @@ static std::string format_duration(int64_t nanos) {
   return std::to_string(s.count()) + "s";
 }
 
+static std::string format_run_state(const RunReflection &run, bool live) {
+  if (live) return "[running]";
+  if (!run.end_time || *run.end_time < 0) return "[crashed]";
+  return "[" + format_duration(*run.end_time - run.start_time.as_int64()) + "]";
+}
+
 void query_runs(Database &db) {
   const auto runs = db.get_runs();
   for (const auto &run : runs) {
-    std::cout << run.start_time.as_string() << " -> ";
+    std::cout << std::left << std::setw(8) << ("Run " + std::to_string(run.id)) << " "
+              << run.start_time.as_string() << " -> ";
 
     bool live = !run.end_time && RunLockProbe::is_live(run.id);
+    std::string state = format_run_state(run, live);
     if (live) {
-      std::cout << "...                  [running]  ";
-    } else if (run.end_time < 0) {
-      std::cout << "???                  [crashed]  ";
+      std::cout << "...                  " << state << "  ";
+    } else if (!run.end_time || *run.end_time < 0) {
+      std::cout << "???                  " << state << "  ";
     } else {
       DBTime end(*run.end_time);
-      int64_t duration = *run.end_time - run.start_time.as_int64();
-      std::cout << end.as_string() << "  " << std::setw(9) << std::left
-                << ("[" + format_duration(duration) + "]") << "  ";
+      std::cout << end.as_string() << "  " << std::setw(9) << std::left << state << "  ";
     }
     std::cout << run.cmdline << std::endl;
   }
