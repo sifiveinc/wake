@@ -2660,21 +2660,54 @@ std::vector<JobReflection> Database::matching(MatchingQueryFilters filters) {
   return out;
 }
 
-std::vector<OpenRunJobReflection> Database::matching_open_runs(MatchingQueryFilters filters) {
+std::vector<PsJobReflection> Database::matching_ps_jobs(MatchingQueryFilters filters,
+                                                        const std::vector<int> &run_ids,
+                                                        bool executed_only) {
   auto id_query = build_matching_id_query(std::move(filters));
 
-  auto query = R"(
-    SELECT rj.run_id, j.job_id, j.label, j.starttime
-    FROM run_jobs rj
-    JOIN jobs j ON rj.job_id = j.job_id
-    JOIN runs r on rj.run_id = r.run_id
-    WHERE r.end_time IS NULL and j.stat_id IS NULL and j.job_id IN (
-  )" + id_query +
-               R"()
-    ORDER BY rj.run_id, j.starttime, j.job_id;
-  )";
+  // Restrict to specific runs when requested (e.g. live runs, --run-id, or --last*).
+  // Empty run_ids means all runs (e.g. --ps --history).
+  std::string run_filter;
+  if (!run_ids.empty()) {
+    run_filter = executed_only ? " AND j.run_id IN (" : " AND rj.run_id IN (";
+    for (size_t i = 0; i < run_ids.size(); ++i) {
+      if (i > 0) run_filter += ',';
+      run_filter += std::to_string(run_ids[i]);
+    }
+    run_filter += ")";
+  }
 
-  sqlite3_stmt *stmt;
+  std::string query;
+  if (executed_only) {
+    // Query jobs directly by j.run_id to skip run_jobs and avoid duplicating cached hits across
+    // runs. Sort unfinished jobs (stat_id IS NULL) before finished ones, then by starttime and
+    // job_id.
+    query =
+        "SELECT j.run_id, j.job_id, j.label, j.starttime, j.endtime,\n"
+        "       0, j.stat_id IS NOT NULL, COALESCE(s.status, 0), j.runner_status IS NOT NULL\n"
+        "FROM jobs j\n"
+        "LEFT JOIN stats s ON j.stat_id = s.stat_id\n"
+        "WHERE j.job_id IN (\n" +
+        id_query + "\n)" + run_filter +
+        "\nORDER BY j.run_id, (j.stat_id IS NOT NULL), j.starttime, j.job_id;";
+  } else {
+    // Join run_jobs so cached jobs reused by a run appear under rj.run_id (cached = j.run_id !=
+    // rj.run_id). Sort unfinished first, then executed jobs before cached hits, then by starttime
+    // and job_id.
+    query =
+        "SELECT rj.run_id, j.job_id, j.label, j.starttime, j.endtime,\n"
+        "       (j.run_id != rj.run_id), j.stat_id IS NOT NULL, COALESCE(s.status, 0),\n"
+        "       j.runner_status IS NOT NULL\n"
+        "FROM run_jobs rj\n"
+        "JOIN jobs j ON rj.job_id = j.job_id\n"
+        "LEFT JOIN stats s ON j.stat_id = s.stat_id\n"
+        "WHERE j.job_id IN (\n" +
+        id_query + "\n)" + run_filter +
+        "\nORDER BY rj.run_id, (j.stat_id IS NOT NULL), (j.run_id != rj.run_id), j.starttime, "
+        "j.job_id;";
+  }
+
+  sqlite3_stmt *stmt = nullptr;
   if (sqlite3_prepare_v2(imp->db, query.c_str(), -1, &stmt, 0) != SQLITE_OK) {
     std::string out = std::string("sqlite3_prepare_v2 (dyn ps): ") + sqlite3_errmsg(imp->db);
     std::cerr << out << std::endl;
@@ -2682,14 +2715,20 @@ std::vector<OpenRunJobReflection> Database::matching_open_runs(MatchingQueryFilt
     return {};
   }
 
-  std::vector<OpenRunJobReflection> out;
+  std::vector<PsJobReflection> out;
   begin_ro_txn();
   while (sqlite3_step(stmt) == SQLITE_ROW) {
     auto run_id = sqlite3_column_int(stmt, 0);
     auto job_id = sqlite3_column_int64(stmt, 1);
     auto label = rip_column(stmt, 2);
     auto starttime = sqlite3_column_int64(stmt, 3);
-    out.emplace_back(OpenRunJobReflection{run_id, job_id, std::move(label), starttime});
+    auto endtime = sqlite3_column_int64(stmt, 4);
+    bool cached = sqlite3_column_int(stmt, 5) != 0;
+    bool finished = sqlite3_column_int(stmt, 6) != 0;
+    int status = sqlite3_column_int(stmt, 7);
+    bool runner_failed = sqlite3_column_int(stmt, 8) != 0;
+    out.emplace_back(PsJobReflection{run_id, job_id, std::move(label), starttime, endtime, cached,
+                                     finished, status, runner_failed});
   }
   sqlite3_finalize(stmt);
   end_txn();
