@@ -1,0 +1,41 @@
+# Test jobs for --ps live and historical run inspection
+
+def makeOk Unit =
+    makeExecPlan ("sh", "-c", "echo ok > ok.txt", Nil) Nil
+    | setPlanLabel "make-ok"
+    | runJobWith defaultRunner
+    | getJobOutputs
+
+export def buildSuccess Unit =
+    makeOk Unit
+
+export def buildCachedAndNew Unit =
+    require Pass okFiles = makeOk Unit
+
+    makeExecPlan ("sh", "-c", "cat ok.txt > second.txt", Nil) okFiles
+    | setPlanLabel "make-second"
+    | runJobWith defaultRunner
+    | getJobOutputs
+
+export def buildFail Unit =
+    makeExecPlan ("sh", "-c", "exit 7", Nil) Nil
+    | setPlanLabel "make-fail"
+    | runJobWith defaultRunner
+    | getJobStatus
+
+export def longRunningBuild Unit =
+    def ready =
+        getenv "PS_LIVE_READY"
+        | getOrElse ""
+
+    require Pass doneFiles =
+        makeExecPlan ("sh", "-c", "echo done > done.txt", Nil) Nil
+        | setPlanLabel "step-done"
+        | runJobWith defaultRunner
+        | getJobOutputs
+
+    makeExecPlan ("sh", "-c", "touch $PS_LIVE_READY; exec sleep 3600", Nil) doneFiles
+    | setPlanEnvironment ("PS_LIVE_READY={ready}", Nil)
+    | setPlanLabel "step-live"
+    | runJobWith defaultRunner
+    | getJobOutput
