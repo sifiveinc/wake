@@ -94,6 +94,18 @@ struct OpenRunJobReflection {
   int64_t starttime;  // 0 = queued (not yet forked), non-zero = wall-clock ns at fork
 };
 
+struct HistoryJobReflection {
+  int run_id;  // run this entry is grouped under
+  long job_id;
+  std::string label;
+  int64_t starttime;   // 0 = never started, non-zero = wall-clock ns at fork
+  int64_t endtime;     // 0 = unfinished (canceled), non-zero = wall-clock ns at stop
+  bool cached;         // true if reused from cache (j.run_id != run_jobs.run_id)
+  bool finished;       // true if stat_id IS NOT NULL
+  int status;          // exit code (>0), -signal (<0), or 0 (valid when finished == true)
+  bool runner_failed;  // true if runner_status IS NOT NULL
+};
+
 // Host pid, run, and working directory of a currently-running job.
 struct LiveJobInfo {
   pid_t pid;
@@ -280,6 +292,16 @@ struct Database {
   // Ordered by run_id, starttime, job_id — queued (starttime==0) sort before running.
   // Additional filtering needed to determine if runs are "actually" live.
   std::vector<OpenRunJobReflection> matching_open_runs(MatchingQueryFilters filters);
+
+  // Returns historical jobs matching the provided filters for `--history`, grouped by run.
+  // If `run_ids` is non-empty, restricts results to those runs; otherwise includes all runs.
+  // If `executed_only` is true (default), only includes jobs executed by each run (j.run_id);
+  // if false (when `--cached` is passed), includes all jobs referenced by each run in run_jobs
+  // (including cached/reused jobs).
+  // Ordered by run_id, cached (executed first), starttime, job_id.
+  std::vector<HistoryJobReflection> matching_history_jobs(MatchingQueryFilters filters,
+                                                          const std::vector<int> &run_ids,
+                                                          bool executed_only);
 
   std::vector<FileDependency> get_file_dependencies() const;
 

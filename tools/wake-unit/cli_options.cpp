@@ -134,3 +134,181 @@ TEST(cli_options_shebang) {
     EXPECT_EQUAL("./in/directory", clo.argv[1]);
   }
 }
+
+TEST(cli_options_history_and_run_id) {
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id", (char *)"12", nullptr};
+
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+
+    EXPECT_TRUE(clo.history);
+    EXPECT_FALSE((bool)clo.validate());
+    EXPECT_EQUAL(1u, clo.run_ids.size());
+    EXPECT_EQUAL(12, clo.run_ids[0]);
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id",
+                    (char *)"1,2",  (char *)"--run-id",  (char *)"3",
+                    nullptr};
+
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+
+    EXPECT_TRUE(clo.history);
+    EXPECT_FALSE((bool)clo.validate());
+    EXPECT_EQUAL(3u, clo.run_ids.size());
+    EXPECT_EQUAL(1, clo.run_ids[0]);
+    EXPECT_EQUAL(2, clo.run_ids[1]);
+    EXPECT_EQUAL(3, clo.run_ids[2]);
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--run-id", (char *)"12", (char *)"--simple", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_FALSE((bool)clo.validate());
+    EXPECT_EQUAL(1u, clo.run_ids.size());
+    EXPECT_EQUAL(12, clo.run_ids[0]);
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"-v", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE(clo.history);
+    EXPECT_TRUE(clo.verbose);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE(clo.history);
+    EXPECT_TRUE(clo.last_use);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last-executed", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE(clo.history);
+    EXPECT_TRUE(clo.last_exe);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id", (char *)"abc",
+                    nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id", (char *)"0", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id", (char *)"1,,2",
+                    nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id",
+                    (char *)"1",    (char *)"--last",    nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history",       (char *)"--run-id",
+                    (char *)"1",    (char *)"--last-executed", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last",
+                    (char *)"--last-executed", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--active", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--queued", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--in-flight", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--ps", (char *)"--history", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--ps", (char *)"--run-id", (char *)"1", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--ps", (char *)"--last", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--cached", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE(clo.history);
+    EXPECT_TRUE(clo.cached);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--run-id",
+                    (char *)"1",    (char *)"--cached",  nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last", (char *)"--cached",
+                    nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_FALSE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--cached", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last-executed",
+                    (char *)"--cached", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+
+  {
+    char *argv[] = {(char *)"wake", (char *)"--ps", (char *)"--last-executed", nullptr};
+    CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
+    EXPECT_TRUE((bool)clo.validate());
+  }
+}
