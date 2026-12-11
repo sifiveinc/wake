@@ -46,6 +46,7 @@ struct CommandLineOptions {
   bool last_use;
   bool last_exe;
   bool history;
+  bool cached;
   bool ps;
   bool attach;
   bool active;
@@ -161,6 +162,7 @@ struct CommandLineOptions {
       {0, "last-used", GOPT_ARGUMENT_FORBIDDEN},
       {0, "last-executed", GOPT_ARGUMENT_FORBIDDEN},
       {0, "history", GOPT_ARGUMENT_FORBIDDEN},
+      {0, "cached", GOPT_ARGUMENT_FORBIDDEN},
       {0, "ps", GOPT_ARGUMENT_FORBIDDEN},
       {0, "attach", GOPT_ARGUMENT_REQUIRED},
       {0, "active", GOPT_ARGUMENT_FORBIDDEN},
@@ -231,6 +233,7 @@ struct CommandLineOptions {
     last_use = arg(options, "last")->count || arg(options, "last-used")->count;
     last_exe = arg(options, "last-executed")->count;
     history = arg(options, "history")->count;
+    cached = arg(options, "cached")->count;
     ps = arg(options, "ps")->count;
     attach = arg(options, "attach")->count;
     active = arg(options, "active")->count;
@@ -381,9 +384,9 @@ struct CommandLineOptions {
 
     run_ids.clear();
     if (!run_id_args.empty()) {
-      if (last_use || last_exe || history) {
+      if (last_use || last_exe) {
         return std::optional<std::string>{
-            "Cannot combine --run-id with --last, --last-used, --last-executed, or --history!"};
+            "Cannot combine --run-id with --last, --last-used, or --last-executed."};
       }
       for (const auto &raw : run_id_args) {
         if (raw.empty() ||
@@ -400,9 +403,27 @@ struct CommandLineOptions {
       }
     }
 
-    if (ps && history && (last_use || last_exe)) {
+    if (ps && (history || !run_ids.empty() || last_use || last_exe)) {
       return std::optional<std::string>{
-          "Cannot combine --history with --last, --last-used, or --last-executed!"};
+          "Cannot combine --ps with --history, --run-id, --last, --last-used, or --last-executed."};
+    }
+
+    if (history && (active || queued || in_flight)) {
+      return std::optional<std::string>{
+          "Cannot combine --history with --active, --queued, or --in-flight."};
+    }
+
+    if (history && last_use && last_exe) {
+      return std::optional<std::string>{
+          "Cannot combine --last/--last-used with --last-executed in --history."};
+    }
+
+    if (cached && !history) {
+      return std::optional<std::string>{"--cached can only be used with --history."};
+    }
+
+    if (cached && last_exe) {
+      return std::optional<std::string>{"Cannot combine --cached with --last-executed!"};
     }
 
     if (profile && !debug) {

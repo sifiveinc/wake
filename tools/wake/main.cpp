@@ -242,21 +242,30 @@ static std::string format_run_state(const RunReflection &run, bool live) {
 
 void query_runs(Database &db) {
   const auto runs = db.get_runs();
-  for (const auto &run : runs) {
-    std::cout << std::left << std::setw(8) << ("Run " + std::to_string(run.id)) << " "
-              << run.start_time.as_string() << " -> ";
+  if (runs.empty()) {
+    std::cout << "No runs recorded." << std::endl;
+    return;
+  }
 
+  std::cout << std::left << std::setw(7) << "RUN" << " " << std::setw(20) << "START" << " "
+            << std::setw(20) << "END" << " " << std::setw(10) << "STATUS" << " " << std::setw(10)
+            << "DURATION" << " "
+            << "COMMAND" << std::endl;
+  for (const auto &run : runs) {
     bool live = !run.end_time && RunLockProbe::is_live(run.id);
-    std::string state = format_run_state(run, live);
-    if (live) {
-      std::cout << "...                  " << state << "  ";
-    } else if (!run.end_time || *run.end_time < 0) {
-      std::cout << "???                  " << state << "  ";
-    } else {
-      DBTime end(*run.end_time);
-      std::cout << end.as_string() << "  " << std::setw(9) << std::left << state << "  ";
-    }
-    std::cout << run.cmdline << std::endl;
+    std::string end_str = live                                   ? "..."
+                          : (!run.end_time || *run.end_time < 0) ? "???"
+                                                                 : DBTime(*run.end_time).as_string();
+    std::string status = live                                   ? "[running]"
+                         : (!run.end_time || *run.end_time < 0) ? "[crashed]"
+                                                                : "[done]";
+    std::string duration = (live || !run.end_time || *run.end_time < 0)
+                               ? "-"
+                               : format_duration(*run.end_time - run.start_time.as_int64());
+    std::cout << std::left << std::setw(7) << run.id << " " << std::setw(20)
+              << run.start_time.as_string() << " " << std::setw(20) << end_str << " "
+              << std::setw(10) << status << " " << std::setw(10) << duration << " " << run.cmdline
+              << std::endl;
   }
 }
 
@@ -283,7 +292,7 @@ std::string run_id_filter(bool in, const std::vector<int> &ids) {
 
 // Build SQL predicates for job attributes, state filters, and visibility.
 MatchingQueryFilters build_job_filters(const CommandLineOptions &clo,
-                                       const std::vector<int> &live_run_ids, bool ps_live_only,
+                                       const std::vector<int> &live_run_ids,
                                        bool *has_user_filters = nullptr) {
   MatchingQueryFilters filters;
 
@@ -311,8 +320,9 @@ MatchingQueryFilters build_job_filters(const CommandLineOptions &clo,
   }
 
   // Filters on unfinished jobs (stat_id is null).
-  if (clo.canceled || clo.active || clo.queued || clo.in_flight) {
-    // finish_job unconditionally sets stat_id for jobs.
+  bool is_in_flight = clo.in_flight || clo.ps;
+  if (clo.canceled || clo.active || clo.queued || is_in_flight) {
+    // finish_job unconditinoally sets stat_id for jobs.
     // endtime=0 is close but includes jobs that finished.
     filters.core_filters.push_back({"core.stat_id is null"});
 
@@ -333,8 +343,8 @@ MatchingQueryFilters build_job_filters(const CommandLineOptions &clo,
       filters.core_filters.push_back({run_id_filter(/*in=*/true, live_run_ids)});
     }
 
-    // --in-flight: all unfinished jobs (running or queued) in a live run
-    if (clo.in_flight) {
+    // --in-flight (or --ps): all unfinished jobs (running or queued) in a live run
+    if (is_in_flight) {
       filters.core_filters.push_back({run_id_filter(/*in=*/true, live_run_ids)});
     }
   }
@@ -342,12 +352,6 @@ MatchingQueryFilters build_job_filters(const CommandLineOptions &clo,
   if (has_user_filters) {
     *has_user_filters = !filters.core_filters.empty() || !filters.input_file_filters.empty() ||
                         !filters.output_file_filters.empty();
-  }
-
-  // Default bare --ps: all unfinished jobs (running or queued) in a live run
-  if (ps_live_only && !(clo.canceled || clo.active || clo.queued || clo.in_flight)) {
-    filters.core_filters.push_back({"core.stat_id is null"});
-    filters.core_filters.push_back({run_id_filter(/*in=*/true, live_run_ids)});
   }
 
   // Hide introspection jobs by default unless --include-hidden is specified
@@ -360,11 +364,11 @@ MatchingQueryFilters build_job_filters(const CommandLineOptions &clo,
 
 MatchingQueryFilters build_query_filters(const CommandLineOptions &clo, Database &db) {
   std::vector<int> live_run_ids;
-  if (clo.canceled || clo.active || clo.queued || clo.in_flight) {
+  if (clo.canceled || clo.active || clo.queued || clo.in_flight || clo.ps) {
     for (const auto &run : get_live_runs(db)) live_run_ids.push_back(run.id);
   }
 
-  auto filters = build_job_filters(clo, live_run_ids, /*ps_live_only=*/false);
+  auto filters = build_job_filters(clo, live_run_ids);
 
   // --last-exe
   if (clo.last_exe) {
@@ -387,9 +391,51 @@ MatchingQueryFilters build_query_filters(const CommandLineOptions &clo, Database
   return filters;
 }
 
-// Resolved set of runs and query mode for `wake --ps`.
-struct PsTargets {
-  bool historical = false;
+void query_ps(const CommandLineOptions &clo, Database &db) {
+  const auto live_runs = get_live_runs(db);
+
+  if (live_runs.empty()) {
+    std::cout << "No runs currently in progress." << std::endl;
+    return;
+  }
+
+  auto filters = build_query_filters(clo, db);
+  const auto jobs = db.matching_open_runs(std::move(filters));
+
+  std::unordered_map<int, std::vector<const OpenRunJobReflection *>> jobs_by_run;
+  for (const auto &job : jobs) jobs_by_run[job.run_id].push_back(&job);
+
+  struct timespec now;
+  clock_gettime(CLOCK_REALTIME, &now);
+  int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
+
+  std::cout << std::left;
+  bool is_first_run = true;
+  for (const auto &run : live_runs) {
+    if (!is_first_run) std::cout << '\n';
+    is_first_run = false;
+    std::cout << "Run " << run.id << ": " << run.cmdline << std::endl;
+    auto jobs_it = jobs_by_run.find(run.id);
+    if (jobs_it == jobs_by_run.end()) continue;
+
+    std::cout << "  " << std::setw(8) << "JOB" << std::setw(12) << "ELAPSED"
+              << "LABEL" << std::endl;
+    for (const auto *j : jobs_it->second) {
+      if (j->starttime == 0) {
+        std::cout << "  " << std::setw(8) << j->job_id << std::setw(12) << "[queued]" << j->label
+                  << std::endl;
+      } else {
+        int64_t elapsed_ns = now_ns - j->starttime;
+        std::string elapsed = "[" + format_duration(elapsed_ns) + "]";
+        std::cout << "  " << std::setw(8) << j->job_id << std::setw(12) << elapsed << j->label
+                  << std::endl;
+      }
+    }
+  }
+}
+
+// Resolved set of runs and query mode for expanded `wake --history`.
+struct HistoryTargets {
   bool executed_only = true;
   std::vector<RunReflection> runs;
   std::vector<int> run_ids;
@@ -398,28 +444,13 @@ struct PsTargets {
   const char *empty_message = nullptr;
 };
 
-// Determine which runs `--ps` should inspect and snapshot run liveness once so
+// Determine which runs `--history` should inspect and snapshot run liveness once so
 // filtering and rendering see a consistent view.
-PsTargets resolve_ps_targets(const CommandLineOptions &clo, Database &db) {
-  PsTargets t;
-  t.historical = !clo.run_ids.empty() || clo.history || clo.last_exe || clo.last_use;
+HistoryTargets resolve_history_targets(const CommandLineOptions &clo, Database &db) {
+  HistoryTargets t;
+  // Omit cached hits in `--history` unless `--cached` is explicitly requested.
+  t.executed_only = !clo.cached;
 
-  // Bare `wake --ps`: active runs only.
-  if (!t.historical) {
-    t.runs = get_live_runs(db);
-    if (t.runs.empty()) {
-      t.empty_message = "No runs currently in progress.";
-      return t;
-    }
-    for (const auto &run : t.runs) {
-      t.run_ids.push_back(run.id);
-      t.live_run_ids.push_back(run.id);
-      t.live_run_id_set.insert(run.id);
-    }
-    return t;
-  }
-
-  // Historical / targeted modes: fetch all runs and probe liveness once.
   auto all_runs = db.get_runs();
   for (const auto &run : all_runs) {
     if (!run.end_time && RunLockProbe::is_live(run.id)) {
@@ -429,7 +460,7 @@ PsTargets resolve_ps_targets(const CommandLineOptions &clo, Database &db) {
   }
 
   if (!clo.run_ids.empty()) {
-    // `--ps --run-id`: preserve user order, deduplicating repeated IDs.
+    // `--history --run-id`: preserve user order, deduplicating repeated IDs.
     std::unordered_map<int, const RunReflection *> by_id;
     for (const auto &run : all_runs) by_id[run.id] = &run;
     std::unordered_set<int> seen;
@@ -444,7 +475,7 @@ PsTargets resolve_ps_targets(const CommandLineOptions &clo, Database &db) {
       t.run_ids.push_back(id);
     }
   } else if (clo.last_exe || clo.last_use) {
-    // `--ps --last` / `--last-executed`: most recent ended run (--last includes cached jobs).
+    // `--history --last` / `--last-executed`: most recent completed run.
     const RunReflection *last_run = nullptr;
     for (const auto &run : all_runs) {
       if (run.end_time && (!last_run || run.id > last_run->id)) last_run = &run;
@@ -455,9 +486,8 @@ PsTargets resolve_ps_targets(const CommandLineOptions &clo, Database &db) {
     }
     t.runs.push_back(*last_run);
     t.run_ids.push_back(last_run->id);
-    t.executed_only = clo.last_exe;
   } else {
-    // `--ps --history`: all recorded runs (empty run_ids leaves query unrestricted).
+    // `--history -v` or `--history <job filters>`: all recorded runs.
     if (all_runs.empty()) {
       t.empty_message = "No runs recorded.";
       return t;
@@ -468,24 +498,19 @@ PsTargets resolve_ps_targets(const CommandLineOptions &clo, Database &db) {
   return t;
 }
 
-struct PsJobDisplay {
+struct HistoryJobDisplay {
   std::string status;
   std::string duration;
 };
 
-// Format STATUS and DURATION columns for a job in historical/targeted `--ps` output.
-PsJobDisplay format_ps_job(const PsJobReflection &j, bool live, int64_t now_ns) {
+// Format STATUS and DURATION columns for a historical job in `wake --history`.
+HistoryJobDisplay format_history_job(const HistoryJobReflection &j) {
   auto job_duration = [&](int64_t end_ns, const char *fallback) {
     return (end_ns > 0 && j.starttime > 0) ? format_duration(end_ns - j.starttime) : fallback;
   };
 
   if (j.cached) return {"[cached]", job_duration(j.endtime, "-")};
-
-  if (!j.finished) {
-    if (!live) return {"[canceled]", "-"};
-    if (j.starttime == 0) return {"[queued]", "-"};
-    return {"[running]", format_duration(now_ns - j.starttime)};
-  }
+  if (!j.finished) return {"[canceled]", "-"};
 
   std::string dur = job_duration(j.endtime, "0s");
   if (j.runner_failed) return {"[runner err]", std::move(dur)};
@@ -494,23 +519,36 @@ PsJobDisplay format_ps_job(const PsJobReflection &j, bool live, int64_t now_ns) 
   return {"[sig " + std::to_string(-j.status) + "]", std::move(dur)};
 }
 
-void query_ps(const CommandLineOptions &clo, Database &db) {
-  auto targets = resolve_ps_targets(clo, db);
+void query_history(const CommandLineOptions &clo, Database &db) {
+  bool show_jobs = clo.verbose || clo.cached || !clo.run_ids.empty() || clo.last_exe ||
+                   clo.last_use || !clo.job_ids.empty() || !clo.labels.empty() ||
+                   !clo.input_files.empty() || !clo.output_files.empty() || !clo.tags.empty() ||
+                   clo.failed || clo.canceled;
+  if (!show_jobs) {
+    query_runs(db);
+    return;
+  }
+
+  auto targets = resolve_history_targets(clo, db);
   if (targets.empty_message) {
     std::cout << targets.empty_message << std::endl;
     return;
   }
 
   bool has_job_filter = false;
-  auto filters = build_job_filters(clo, targets.live_run_ids, !targets.historical, &has_job_filter);
-  const auto jobs = db.matching_ps_jobs(std::move(filters), targets.run_ids, targets.executed_only);
+  auto filters = build_job_filters(clo, targets.live_run_ids, &has_job_filter);
+  // Exclude in-flight jobs on active runs: `--history` only reports completed (or canceled) jobs.
+  if (!targets.live_run_ids.empty()) {
+    filters.core_filters.push_back(
+        {"(core.stat_id IS NOT NULL OR " + run_id_filter(/*in=*/false, targets.live_run_ids) +
+         ")"});
+  }
 
-  std::unordered_map<int, std::vector<const PsJobReflection *>> jobs_by_run;
+  const auto jobs =
+      db.matching_history_jobs(std::move(filters), targets.run_ids, targets.executed_only);
+
+  std::unordered_map<int, std::vector<const HistoryJobReflection *>> jobs_by_run;
   for (const auto &job : jobs) jobs_by_run[job.run_id].push_back(&job);
-
-  struct timespec now;
-  clock_gettime(CLOCK_REALTIME, &now);
-  int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
 
   std::cout << std::left;
   bool is_first_run = true;
@@ -522,23 +560,6 @@ void query_ps(const CommandLineOptions &clo, Database &db) {
     if (!is_first_run) std::cout << '\n';
     is_first_run = false;
 
-    // Bare `--ps` keeps the original 3-column live-only layout.
-    if (!targets.historical) {
-      std::cout << "Run " << run.id << ": " << run.cmdline << std::endl;
-      if (jobs_it == jobs_by_run.end()) continue;
-
-      std::cout << "  " << std::setw(8) << "JOB" << std::setw(12) << "ELAPSED"
-                << "LABEL" << std::endl;
-      for (const auto *j : jobs_it->second) {
-        std::string elapsed =
-            j->starttime == 0 ? "[queued]" : "[" + format_duration(now_ns - j->starttime) + "]";
-        std::cout << "  " << std::setw(8) << j->job_id << std::setw(12) << elapsed << j->label
-                  << std::endl;
-      }
-      continue;
-    }
-
-    // Historical / targeted `--ps` uses the 4-column layout with run state and job status.
     bool live = targets.live_run_id_set.count(run.id) > 0;
     std::cout << "Run " << run.id << " " << format_run_state(run, live) << ": " << run.cmdline
               << std::endl;
@@ -548,7 +569,7 @@ void query_ps(const CommandLineOptions &clo, Database &db) {
               << "DURATION"
               << "LABEL" << std::endl;
     for (const auto *j : jobs_it->second) {
-      auto disp = format_ps_job(*j, live, now_ns);
+      auto disp = format_history_job(*j);
       std::cout << "  " << std::setw(7) << j->job_id << " " << std::setw(13) << disp.status << " "
                 << std::setw(10) << disp.duration << " " << j->label << std::endl;
     }
@@ -579,7 +600,7 @@ void inspect_database(const CommandLineOptions &clo, Database &db) {
   } else if (clo.ps) {
     query_ps(clo, db);
   } else if (clo.history) {
-    query_runs(db);
+    query_history(clo, db);
   } else {
     query_jobs(clo, db);
   }
@@ -633,8 +654,10 @@ void print_help(const char *argv0) {
     << "    --last-used        Capture all jobs used by last build. Regardless of cache"   << std::endl
     << "    --last-executed    Capture all jobs executed by the last build. Skips cache"   << std::endl
     << "    --history          Report the cmndline history of all wake commands recorded"  << std::endl
-    << "    --ps               Show jobs in active wake builds (combine with --run-id,"    << std::endl
-    << "                         --last, --last-executed, or --history for past runs)"     << std::endl
+    << "                         (combine with -v, --cached, --run-id, --last,"          << std::endl
+    << "                         --last-executed, or job filters to inspect historical jobs)" << std::endl
+    << "    --cached           Include cached job hits in --history job output"             << std::endl
+    << "    --ps               Show jobs currently running in active wake builds"          << std::endl
     << "    --attach     JOB   Attach a shell to the specified job ID's live FUSE sandbox" << std::endl
     << "    --failed   -f      Capture jobs which failed last build"                       << std::endl
     << "    --tag      KEY=VAL Capture jobs which are tagged, matching KEY and VAL globs"  << std::endl
@@ -846,7 +869,7 @@ int main(int argc, char **argv) {
       !clo.job_ids.empty() || !clo.run_ids.empty() || !clo.output_files.empty() ||
       !clo.input_files.empty() || !clo.labels.empty() || !clo.tags.empty() || clo.last_use ||
       clo.last_exe || clo.failed || clo.tagdag || clo.canceled || clo.active || clo.queued ||
-      clo.in_flight || clo.history || clo.ps || clo.attach;
+      clo.in_flight || clo.history || clo.cached || clo.ps || clo.attach;
 
   // DescribePolicy::human() is the default and doesn't have a flag.
   // DescribePolicy::debug() is overloaded and can't be marked as a db flag

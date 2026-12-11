@@ -12,7 +12,7 @@ PASSED:
   cas_store_open
   cas_store_symlink_target_blob_roundtrip
   cli_options_basic
-  cli_options_ps_and_run_id
+  cli_options_history_and_run_id
   cli_options_shebang
   cli_options_target
   cli_options_timline
