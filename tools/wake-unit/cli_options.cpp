@@ -222,15 +222,15 @@ TEST(cli_options_history_and_run_id) {
   }
 
   {
-    char *argv[] = {(char *)"wake", (char *)"--history",      (char *)"--run-id",
+    char *argv[] = {(char *)"wake", (char *)"--history",       (char *)"--run-id",
                     (char *)"1",    (char *)"--last-executed", nullptr};
     CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
     EXPECT_TRUE((bool)clo.validate());
   }
 
   {
-    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last", (char *)"--last-executed",
-                    nullptr};
+    char *argv[] = {(char *)"wake", (char *)"--history", (char *)"--last",
+                    (char *)"--last-executed", nullptr};
     CommandLineOptions clo(sizeof(argv) / sizeof(*argv), argv);
     EXPECT_TRUE((bool)clo.validate());
   }

@@ -247,15 +247,19 @@ void query_runs(Database &db) {
     return;
   }
 
-  std::cout << std::left << std::setw(7) << "RUN" << " " << std::setw(20) << "START" << " "
-            << std::setw(20) << "END" << " " << std::setw(10) << "STATUS" << " " << std::setw(10)
-            << "DURATION" << " "
+  std::cout << std::left << std::setw(7) << "RUN"
+            << " " << std::setw(20) << "START"
+            << " " << std::setw(20) << "END"
+            << " " << std::setw(10) << "STATUS"
+            << " " << std::setw(10) << "DURATION"
+            << " "
             << "COMMAND" << std::endl;
   for (const auto &run : runs) {
     bool live = !run.end_time && RunLockProbe::is_live(run.id);
-    std::string end_str = live                                   ? "..."
-                          : (!run.end_time || *run.end_time < 0) ? "???"
-                                                                 : DBTime(*run.end_time).as_string();
+    std::string end_str = live ? "..."
+                          : (!run.end_time || *run.end_time < 0)
+                              ? "???"
+                              : DBTime(*run.end_time).as_string();
     std::string status = live                                   ? "[running]"
                          : (!run.end_time || *run.end_time < 0) ? "[crashed]"
                                                                 : "[done]";
@@ -539,9 +543,8 @@ void query_history(const CommandLineOptions &clo, Database &db) {
   auto filters = build_job_filters(clo, targets.live_run_ids, &has_job_filter);
   // Exclude in-flight jobs on active runs: `--history` only reports completed (or canceled) jobs.
   if (!targets.live_run_ids.empty()) {
-    filters.core_filters.push_back(
-        {"(core.stat_id IS NOT NULL OR " + run_id_filter(/*in=*/false, targets.live_run_ids) +
-         ")"});
+    filters.core_filters.push_back({"(core.stat_id IS NOT NULL OR " +
+                                    run_id_filter(/*in=*/false, targets.live_run_ids) + ")"});
   }
 
   const auto jobs =
