@@ -523,14 +523,23 @@ HistoryJobDisplay format_history_job(const HistoryJobReflection &j) {
   return {"[sig " + std::to_string(-j.status) + "]", std::move(dur)};
 }
 
+constexpr size_t DEFAULT_HISTORY_JOB_LIMIT = 20;
+
 void query_history(const CommandLineOptions &clo, Database &db) {
-  bool show_jobs = clo.verbose || clo.cached || !clo.run_ids.empty() || clo.last_exe ||
-                   clo.last_use || !clo.job_ids.empty() || !clo.labels.empty() ||
+  bool show_jobs = clo.verbose || clo.limit.has_value() || clo.cached || !clo.run_ids.empty() ||
+                   clo.last_exe || clo.last_use || !clo.job_ids.empty() || !clo.labels.empty() ||
                    !clo.input_files.empty() || !clo.output_files.empty() || !clo.tags.empty() ||
                    clo.failed || clo.canceled;
   if (!show_jobs) {
     query_runs(db);
     return;
+  }
+
+  size_t job_limit = DEFAULT_HISTORY_JOB_LIMIT;
+  if (clo.verbose >= 2) {
+    job_limit = 0;
+  } else if (clo.limit) {
+    job_limit = static_cast<size_t>(*clo.limit);
   }
 
   auto targets = resolve_history_targets(clo, db);
@@ -568,13 +577,35 @@ void query_history(const CommandLineOptions &clo, Database &db) {
               << std::endl;
     if (jobs_it == jobs_by_run.end()) continue;
 
+    const auto &run_jobs = jobs_it->second;
+    size_t total = run_jobs.size();
+    size_t start_idx = (job_limit > 0 && total > job_limit) ? (total - job_limit) : 0;
+
     std::cout << "  " << std::setw(8) << "JOB" << std::setw(14) << "STATUS" << std::setw(11)
               << "DURATION"
               << "LABEL" << std::endl;
-    for (const auto *j : jobs_it->second) {
+    for (size_t i = start_idx; i < total; ++i) {
+      const auto *j = run_jobs[i];
       auto disp = format_history_job(*j);
       std::cout << "  " << std::setw(7) << j->job_id << " " << std::setw(13) << disp.status << " "
                 << std::setw(10) << disp.duration << " " << j->label << std::endl;
+    }
+
+    if (start_idx > 0) {
+      size_t omitted_failed = 0;
+      for (size_t i = 0; i < start_idx; ++i) {
+        const auto *j = run_jobs[i];
+        if (!j->cached && j->finished && (j->runner_failed || j->status != 0)) {
+          ++omitted_failed;
+        }
+      }
+      std::cout << "  ... " << start_idx << " earlier " << (start_idx == 1 ? "job" : "jobs")
+                << " omitted";
+      if (omitted_failed > 0) {
+        std::cout << ", including " << omitted_failed << " failed";
+      }
+      std::cout << " (showing last " << job_limit << " of " << total
+                << "; use -n N for last N, -vv for all)" << std::endl;
     }
   }
 
@@ -657,8 +688,10 @@ void print_help(const char *argv0) {
     << "    --last-used        Capture all jobs used by last build. Regardless of cache"   << std::endl
     << "    --last-executed    Capture all jobs executed by the last build. Skips cache"   << std::endl
     << "    --history          Report the cmndline history of all wake commands recorded"  << std::endl
-    << "                         (combine with -v, --cached, --run-id, --last,"          << std::endl
-    << "                         --last-executed, or job filters to inspect historical jobs)" << std::endl
+    << "                         (combine with -v/-vv, -n/--limit, --cached, --run-id,"  << std::endl
+    << "                         --last, --last-executed, or job filters to inspect historical jobs)" << std::endl
+    << "    --limit    -n N    Show at most the last N jobs per run in --history"         << std::endl
+    << "                         (default 20; 0 or -vv for all)"                         << std::endl
     << "    --cached           Include cached job hits in --history job output"             << std::endl
     << "    --ps               Show jobs currently running in active wake builds"          << std::endl
     << "    --attach     JOB   Attach a shell to the specified job ID's live FUSE sandbox" << std::endl

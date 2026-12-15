@@ -2727,7 +2727,8 @@ std::vector<HistoryJobReflection> Database::matching_history_jobs(MatchingQueryF
         id_query + "\n)" + run_filter + "\nORDER BY j.run_id, j.starttime, j.job_id;";
   } else {
     // Join run_jobs so cached jobs reused by a run appear under rj.run_id (cached = j.run_id !=
-    // rj.run_id). Sort executed jobs before cached hits, then by starttime and job_id.
+    // rj.run_id). Sort cached hits before executed jobs, then by starttime and job_id, so
+    // truncating to the last N jobs keeps newly executed jobs visible at the bottom.
     query =
         "SELECT rj.run_id, j.job_id, j.label, j.starttime, j.endtime,\n"
         "       (j.run_id != rj.run_id), j.stat_id IS NOT NULL, COALESCE(s.status, 0),\n"
@@ -2737,7 +2738,7 @@ std::vector<HistoryJobReflection> Database::matching_history_jobs(MatchingQueryF
         "LEFT JOIN stats s ON j.stat_id = s.stat_id\n"
         "WHERE j.job_id IN (\n" +
         id_query + "\n)" + run_filter +
-        "\nORDER BY rj.run_id, (j.run_id != rj.run_id), j.starttime, j.job_id;";
+        "\nORDER BY rj.run_id, (j.run_id == rj.run_id), j.starttime, j.job_id;";
   }
 
   sqlite3_stmt *stmt = nullptr;

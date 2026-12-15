@@ -34,7 +34,7 @@
 
 struct CommandLineOptions {
   bool check;
-  bool verbose;
+  int verbose;
   bool debug;
   bool quiet;
   bool wait;
@@ -105,8 +105,10 @@ struct CommandLineOptions {
   const char *log_header;
   const char *user_config;
   const char *attach_job_id;
+  const char *limit_str;
 
   std::optional<int64_t> log_header_source_width;
+  std::optional<int> limit;
 
   std::vector<std::vector<std::string>> job_ids = {};
   std::vector<std::string> run_id_args = {};
@@ -162,6 +164,7 @@ struct CommandLineOptions {
       {0, "last-used", GOPT_ARGUMENT_FORBIDDEN},
       {0, "last-executed", GOPT_ARGUMENT_FORBIDDEN},
       {0, "history", GOPT_ARGUMENT_FORBIDDEN},
+      {'n', "limit", GOPT_ARGUMENT_REQUIRED},
       {0, "cached", GOPT_ARGUMENT_FORBIDDEN},
       {0, "ps", GOPT_ARGUMENT_FORBIDDEN},
       {0, "attach", GOPT_ARGUMENT_REQUIRED},
@@ -290,6 +293,7 @@ struct CommandLineOptions {
     log_header = arg(options, "log-header")->argument;
     user_config = arg(options, "user-config")->argument;
     attach_job_id = arg(options, "attach")->argument;
+    limit_str = arg(options, "limit")->argument;
 
     if (arg(options, "log-header-align")->count) {
       log_header_align = std::make_optional(true);
@@ -424,6 +428,30 @@ struct CommandLineOptions {
 
     if (cached && last_exe) {
       return std::optional<std::string>{"Cannot combine --cached with --last-executed!"};
+    }
+
+    limit.reset();
+    if (limit_str) {
+      if (!history) {
+        return std::optional<std::string>{"--limit/-n can only be used with --history."};
+      }
+      if (verbose >= 2) {
+        return std::optional<std::string>{"Cannot combine --limit/-n with -vv."};
+      }
+      std::string raw(limit_str);
+      if (raw.empty() ||
+          !std::all_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isdigit(c); })) {
+        return std::optional<std::string>{"--limit: invalid limit '" + raw +
+                                          "' (expected non-negative integer)"};
+      }
+      errno = 0;
+      char *end = nullptr;
+      long val = std::strtol(raw.c_str(), &end, 10);
+      if (errno != 0 || !end || *end != '\0' || val < 0 || val > INT_MAX) {
+        return std::optional<std::string>{"--limit: invalid limit '" + raw +
+                                          "' (expected non-negative integer)"};
+      }
+      limit = static_cast<int>(val);
     }
 
     if (profile && !debug) {
