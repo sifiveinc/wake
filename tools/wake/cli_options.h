@@ -377,12 +377,12 @@ struct CommandLineOptions {
 
   std::optional<std::string> validate() {
     if (quiet && verbose) {
-      return std::optional<std::string>{"Cannot specify both -v and -q!"};
+      return std::optional<std::string>{"Cannot specify both -v and -q."};
     }
 
     if (attach) {
       if (!job_ids.empty()) {
-        return std::optional<std::string>{"--attach takes a job id directly; do not use --job!"};
+        return std::optional<std::string>{"--attach takes a job id directly; do not use --job."};
       }
     }
 
@@ -427,7 +427,7 @@ struct CommandLineOptions {
     }
 
     if (cached && last_exe) {
-      return std::optional<std::string>{"Cannot combine --cached with --last-executed!"};
+      return std::optional<std::string>{"Cannot combine --cached with --last-executed."};
     }
 
     limit.reset();
