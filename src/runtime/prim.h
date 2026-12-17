@@ -146,6 +146,7 @@ void prim_register_double(PrimMap &pmap);
 void prim_register_exception(PrimMap &pmap);
 void prim_register_regexp(PrimMap &pmap);
 void prim_register_target(PrimMap &pmap);
+void prim_register_step(PrimMap &pmap);
 void prim_register_json(PrimMap &pmap);
 void prim_register_job(JobTable *jobtable, PrimMap &pmap);
 void prim_register_sources(PrimMap &pmap);

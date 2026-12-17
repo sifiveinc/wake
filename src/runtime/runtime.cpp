@@ -56,7 +56,11 @@ Runtime::Runtime(Profile *profile_, int profile_heap, double heap_factor, double
       heap(profile_heap, heap_factor, heap_pivot_mb),
       stack(heap.root<Work>(nullptr)),
       output(heap.root<HeapObject>(nullptr)),
-      sources(heap.root<HeapObject>(nullptr)) {
+      sources(heap.root<HeapObject>(nullptr)),
+      run_steady_origin_(std::chrono::steady_clock::now()),
+      run_epoch_origin_ns_(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count()) {
   if (profile) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -75,6 +79,7 @@ Runtime::Runtime(Profile *profile_, int profile_heap, double heap_factor, double
 }
 
 Runtime::~Runtime() {
+  abort_open_steps();
   struct itimerval timer;
   memset(&timer, 0, sizeof(timer));
   setitimer(ITIMER_PROF, &timer, 0);

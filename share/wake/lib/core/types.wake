@@ -79,6 +79,13 @@ from builtin export type RegExp
 # Jobs are created via the `runJob` API.
 from builtin export type Job
 
+# A StepHandle is an opaque reference to a step tracked by the wake runtime
+# for the current run. Pass it to step APIs to record lifecycle state/timestamps
+# and associate jobs; it is metadata-only and does not affect scheduling or caching.
+#
+# StepHandles are created via `withStep`.
+from builtin export type StepHandle
+
 # The Time type is a builtin of the wake language itself.
 #
 # A Time object represents a point in time with nanosecond
