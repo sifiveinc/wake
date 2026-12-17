@@ -46,6 +46,7 @@ class RE2;
 #define TYPE_SCOPE 8
 #define TYPE_TARGET 9
 #define TYPE_TIME 10
+#define TYPE_STEP_HANDLE 11
 
 /* Values */
 

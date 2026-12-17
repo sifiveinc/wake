@@ -25,6 +25,8 @@
 #include <signal.h>
 #include <sys/time.h>
 
+#include <algorithm>
+
 #include "config.h"
 #include "job.h"
 #include "optimizer/ssa.h"
@@ -54,7 +56,11 @@ Runtime::Runtime(Profile *profile_, int profile_heap, double heap_factor, double
       heap(profile_heap, heap_factor, heap_pivot_mb),
       stack(heap.root<Work>(nullptr)),
       output(heap.root<HeapObject>(nullptr)),
-      sources(heap.root<HeapObject>(nullptr)) {
+      sources(heap.root<HeapObject>(nullptr)),
+      run_steady_origin_(std::chrono::steady_clock::now()),
+      run_epoch_origin_ns_(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count()) {
   if (profile) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -73,6 +79,7 @@ Runtime::Runtime(Profile *profile_, int profile_heap, double heap_factor, double
 }
 
 Runtime::~Runtime() {
+  abort_open_steps();
   struct itimerval timer;
   memset(&timer, 0, sizeof(timer));
   setitimer(ITIMER_PROF, &timer, 0);
@@ -352,6 +359,30 @@ struct CApp final : public GCObject<CApp, Continuation> {
   }
 };
 
+// Partial applications store their supplied arguments as a chain of small
+// scopes prepended in front of the closure's enclosing lexical environment,
+// newest chunk first:
+//   [latest args] -> [earlier args] -> ... -> [lexical env]
+// Skip past all prepended argument chunks (whose sizes sum to the number of
+// already-applied arguments) to recover the true enclosing lexical environment.
+static Scope *find_lexical_parent(Scope *callee, size_t applied) {
+  Scope *it = callee;
+  for (size_t pop = applied; pop; it = it->next.get()) pop -= it->size();
+  return it;
+}
+
+// Copy (or wire up promises for) all previously partially-applied arguments
+// from the newest-first scope chain into flat argument slots 0..applied-1
+// of the newly allocated execution frame.
+static void forward_partial_args(Runtime &runtime, Scope *bind, Scope *callee, size_t applied) {
+  Scope *it = callee;
+  for (size_t pop = applied; pop; it = it->next.get()) {
+    size_t size = it->size();
+    pop -= size;
+    for (size_t i = 0; i < size; ++i) bind->claim_instant_fulfiller(runtime, pop + i, it->at(i));
+  }
+}
+
 void CApp::doit(Runtime &runtime, Closure *closure, Continuation *cont, Scope *caller,
                 size_t output, RApp *app, Interpret *&resume) {
   RFun *fun = closure->fun;
@@ -364,24 +395,15 @@ void CApp::doit(Runtime &runtime, Closure *closure, Continuation *cont, Scope *c
   if (applied + nargs == fargs) {
     runtime.heap.reserve(Scope::reserve(terms) + (1 + fargs) * Tuple::fulfiller_pads +
                          Interpret::reserve());
-    // Skip over partially applied arguments
-    Scope *it = callee;
-    for (size_t pop = applied; pop; it = it->next.get()) pop -= it->size();
     // Fully applied function; allocate "stack" frame
-    Scope *bind = Scope::claim(runtime.heap, terms, it, caller, fun);
+    Scope *bind =
+        Scope::claim(runtime.heap, terms, find_lexical_parent(callee, applied), caller, fun);
     // Fill in App() args
     for (size_t i = 0; i < nargs; ++i)
       bind->claim_instant_fulfiller(runtime, applied + i,
                                     InterpretContext::arg(caller, app->args[i + 1]));
     // Forward the partially applied arguments
-    it = callee;
-    size_t pop = applied;
-    while (pop) {
-      size_t size = it->size();
-      pop -= size;
-      for (size_t i = 0; i < size; ++i) bind->claim_instant_fulfiller(runtime, pop + i, it->at(i));
-      it = it->next.get();
-    }
+    forward_partial_args(runtime, bind, callee, applied);
     // Schedule an Interpreter
     Interpret *interpret = Interpret::claim(runtime.heap, fun, bind,
                                             cont ? cont : caller->claim_fulfiller(runtime, output));
@@ -418,15 +440,54 @@ void RApp::interpret(InterpretContext &context) {
   }
 }
 
+// Reserve enough GC heap space for one claim_apply call.
 size_t Runtime::reserve_apply(RFun *fun) {
-  return Scope::reserve(fun->terms.size()) + Tuple::fulfiller_pads + Interpret::reserve();
+  return Scope::reserve(fun->terms.size()) + fun->args() * Tuple::fulfiller_pads +
+         std::max(Interpret::reserve(), Closure::reserve());
 }
 
-void Runtime::claim_apply(Closure *closure, HeapObject *value, Continuation *cont, Scope *caller) {
+// Invoke a Wake closure from C++ with a single argument and deliver the result
+// to the given continuation. Mirrors CApp::doit for a 1-arg application; the
+// caller must reserve space with reserve_apply() first.
+//
+// By default the new scope inherits its dynamic step-request context from the
+// caller. Primitives that enter, clear, or restore a step-request boundary pass
+// an explicit step-request override so it applies only to this call frame and
+// its dynamic callees, without mutating the caller or leaking into lexical scopes.
+void Runtime::claim_apply(Closure *closure, HeapObject *value, Continuation *cont, Scope *caller,
+                          std::optional<uint64_t> job_request_step, bool job_request_pending) {
   RFun *fun = closure->fun;
-  Scope *bind = Scope::claim(heap, fun->terms.size(), closure->scope.get(), caller, fun);
-  bind->at(0)->instant_fulfill(value);
-  schedule(Interpret::claim(heap, fun, bind, cont));
+  size_t applied = closure->applied;
+  size_t fargs = fun->args();
+  assert(applied < fargs);
+  Scope *callee = closure->scope.get();
+
+  auto apply_request_override = [&](Scope *bind) {
+    if (job_request_step) {
+      bind->job_request_step = *job_request_step;
+      bind->job_request_pending = job_request_pending;
+    }
+  };
+
+  if (applied + 1 == fargs) {
+    // Final argument supplied: the function now has all its parameters.
+    // Allocate its full execution frame linked to its enclosing lexical scope,
+    // fill the new argument and unpack any earlier partially-applied arguments
+    // into the frame's parameter slots, and schedule the function body to run.
+    Scope *bind =
+        Scope::claim(heap, fun->terms.size(), find_lexical_parent(callee, applied), caller, fun);
+    apply_request_override(bind);
+    bind->at(applied)->instant_fulfill(value);
+    forward_partial_args(*this, bind, callee, applied);
+    schedule(Interpret::claim(heap, fun, bind, cont));
+  } else {
+    // More arguments are still needed: record this argument in a 1-slot scope
+    // prepended to the closure's chain and return a new closure waiting for the rest.
+    Scope *bind = Scope::claim(heap, 1, callee, caller, fun);
+    apply_request_override(bind);
+    bind->at(0)->instant_fulfill(value);
+    cont->resume(*this, Closure::claim(heap, fun, applied + 1, bind));
+  }
 }
 
 void Runtime::run() {

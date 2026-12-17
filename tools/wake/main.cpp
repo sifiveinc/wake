@@ -1599,6 +1599,10 @@ int main(int argc, char **argv) {
     runtime.run();
   } while (!runtime.abort && jobtable.wait(runtime));
   const bool cancellation_deadline_exceeded = jobtable.drain(runtime);
+  runtime.abort_open_steps();
+  if (runtime.step_metadata_omissions())
+    std::cerr << "Native steps: omitted " << runtime.step_metadata_omissions()
+              << " metadata records or associations" << std::endl;
   const long run_id = db.current_run_id();
   if (JobTable::exit_now() &&
       has_recovery_manifest_for_run(run_id, db.unfinished_current_run_jobs())) {

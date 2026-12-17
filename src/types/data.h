@@ -29,6 +29,7 @@ struct Data {
   static TypeVar typeJob;
   static TypeVar typeTarget;
   static TypeVar typeTime;
+  static TypeVar typeStepHandle;
   // standard library supplied
   static TypeVar typeBoolean;
   static TypeVar typeOrder;

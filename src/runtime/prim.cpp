@@ -205,6 +205,7 @@ PrimMap prim_register_all(StringInfo *info, JobTable *jobtable, CASContext *cas_
   prim_register_exception(pmap);
   prim_register_regexp(pmap);
   prim_register_target(pmap);
+  prim_register_step(pmap);
   prim_register_json(pmap);
   prim_register_job(jobtable, pmap);
   prim_register_sources(pmap);

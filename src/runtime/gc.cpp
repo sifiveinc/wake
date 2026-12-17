@@ -110,6 +110,8 @@ Space::Space(size_t size_)
 Space::~Space() { ::free(array); }
 
 void Space::resize(size_t size_) {
+  // An empty metadata-only Runtime can collect before allocating any heap values.
+  size_ = std::max<size_t>(size_, 1);
   if (alloc < size_ || 3 * size_ < alloc) {
     alloc = size_ + (size_ >> 1);
     void *tmp = ::realloc(static_cast<void *>(array), sizeof(PadObject) * alloc);

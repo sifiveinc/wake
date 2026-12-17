@@ -171,9 +171,17 @@ struct CTargetArgs final : public GCObject<CTargetArgs, Continuation> {
   HeapPointer<Value> list;
   HeapPointer<Scope> caller;
   HeapPointer<Continuation> cont;
+  uint64_t job_request_step;
+  bool job_request_pending;
 
   CTargetArgs(Target *target_, Closure *body_, Value *list_, Scope *caller_, Continuation *cont_)
-      : target(target_), body(body_), list(list_), caller(caller_), cont(cont_) {}
+      : target(target_),
+        body(body_),
+        list(list_),
+        caller(caller_),
+        cont(cont_),
+        job_request_step(caller_->job_request_step),
+        job_request_pending(caller_->job_request_pending) {}
 
   template <typename T, T (HeapPointerBase::*memberfn)(T x)>
   T recurse(T arg) {
@@ -240,7 +248,8 @@ void CTargetArgs::execute(Runtime &runtime) {
 
   if (ref.second)
     runtime.claim_apply(body.get(), target.get(),
-                        CTargetFill::claim(runtime.heap, target.get(), hash), caller.get());
+                        CTargetFill::claim(runtime.heap, target.get(), hash), caller.get(),
+                        job_request_step, job_request_pending);
 }
 
 static PRIMFN(prim_tget) {

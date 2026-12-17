@@ -18,7 +18,12 @@
 #ifndef RUNTIME_H
 #define RUNTIME_H
 
+#include <chrono>
+#include <optional>
+#include <vector>
+
 #include "gc.h"
+#include "step.h"
 
 struct RFun;
 struct Closure;
@@ -65,9 +70,36 @@ struct Runtime {
 
   void init(RFun *root);
 
-  // Caller must guarantee clo->applied==0 and clo->fun.args()==1
+  // Apply one argument, including to a partially applied or multi-argument closure.
+  // An override belongs to this application, never to the captured lexical scope.
   static size_t reserve_apply(RFun *fun);
-  void claim_apply(Closure *clo, HeapObject *value, Continuation *cont, Scope *caller);
+  void claim_apply(Closure *clo, HeapObject *value, Continuation *cont, Scope *caller,
+                   std::optional<uint64_t> job_request_step = std::nullopt,
+                   bool job_request_pending = false);
+
+  StepId begin_step(std::string name);
+  bool mark_step_body_start(StepId step);
+  bool finish_step(StepId step, StepState outcome);
+  void abort_open_steps();
+  int64_t now_ns() const;
+  JobOccurrenceId record_job_occurrence(int64_t database_job_id, StepId initiating_step);
+  bool attach_step_job(StepId step, JobOccurrenceId occurrence);
+  bool valid_step_handle(const StepHandle &handle) const;
+  bool step_is_running(StepId step) const;
+  std::optional<StepRecord> step_snapshot(StepId step) const;
+  std::optional<JobOccurrence> occurrence_snapshot(JobOccurrenceId occurrence) const;
+  size_t step_count() const { return steps_.size(); }
+  size_t job_occurrence_count() const { return job_occurrences_.size(); }
+  uint64_t step_metadata_omissions() const { return step_metadata_omissions_; }
+
+ private:
+  std::chrono::steady_clock::time_point run_steady_origin_;
+  int64_t run_epoch_origin_ns_;
+  std::vector<StepRecord> steps_;
+  std::vector<JobOccurrence> job_occurrences_;
+  uint64_t step_metadata_omissions_ = 0;
+  bool step_allocation_warned_ = false;
+  void omit_step_metadata();
 };
 
 struct Continuation : public Work {
