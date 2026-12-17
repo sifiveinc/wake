@@ -323,7 +323,7 @@ PadObject *ScopeObject<T>::objend() {
 
 template <typename T>
 ScopeObject<T>::ScopeObject(size_t size, Scope *next, Scope *parent, RFun *fun)
-    : TupleObject<T, Scope>(size, next) {
+    : TupleObject<T, Scope>(size, next, parent) {
   if (Scope::debug) {
     new (TupleObject<T, Scope>::at(size)) ScopeStack(parent, fun);
   }

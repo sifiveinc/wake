@@ -18,6 +18,8 @@
 #ifndef RUNTIME_H
 #define RUNTIME_H
 
+#include <optional>
+
 #include "gc.h"
 
 struct RFun;
@@ -65,9 +67,12 @@ struct Runtime {
 
   void init(RFun *root);
 
-  // Caller must guarantee clo->applied==0 and clo->fun.args()==1
+  // Apply one argument, including to a partially applied or multi-argument closure.
+  // An override belongs to this application, never to the captured lexical scope.
   static size_t reserve_apply(RFun *fun);
-  void claim_apply(Closure *clo, HeapObject *value, Continuation *cont, Scope *caller);
+  void claim_apply(Closure *clo, HeapObject *value, Continuation *cont, Scope *caller,
+                   std::optional<uint64_t> job_request_step = std::nullopt,
+                   bool job_request_pending = false);
 };
 
 struct Continuation : public Work {

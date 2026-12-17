@@ -136,8 +136,14 @@ struct Record : public Tuple {
 struct ScopeStack;
 struct Scope : public Tuple {
   HeapPointer<Scope> next;
+  // Sideband request metadata, inherited from the caller and excluded from hashing.
+  uint64_t job_request_step;
+  bool job_request_pending;
 
-  Scope(Scope *next_) : next(next_) {}
+  Scope(Scope *next_, Scope *caller)
+      : next(next_),
+        job_request_step(caller ? caller->job_request_step : 0),
+        job_request_pending(caller ? caller->job_request_pending : false) {}
 
   const char *type() const override;
   void format(std::ostream &os, FormatState &state) const override;

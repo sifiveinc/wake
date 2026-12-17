@@ -56,8 +56,11 @@ void RApp::pass_purity(PassPurity &p) {
 void RPrim::pass_purity(PassPurity &p) {
   // Pure only if the flag is clear
   meta = (pflags & p.pflag) == 0;
-  // Special-case for tget (purity depends on purity of fn arg)
-  if ((pflags & PRIM_FNARG)) meta = p.scope[args[1]]->meta >> 1;
+  // PRIM_FNARG invokes callback args[1] (shifted >> 1 for applying 1 arg).
+  // AND with filter_lowest(meta) so a pure callback cannot clear bit 0 when
+  // the primitive itself is impure, while preserving purity bits for any
+  // returned closure (and leaving pure PRIM_FNARG primitives like tget unchanged).
+  if ((pflags & PRIM_FNARG)) meta = (p.scope[args[1]]->meta >> 1) & filter_lowest(meta);
   set(p.sflag, !(meta & 1));
 }
 
