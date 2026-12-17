@@ -301,9 +301,11 @@ def runAlways cmd env dir stdin res uusage foutputs vis keep run echo stdout std
             | getOrElse uusage
 
         def RunnerOutput outputs cleanable reality runnerError =
-            run job (RunnerInput label cmd vis env dir stdin res prefix usage isatty foutputs)
+            withoutStepJobRequest
+            (\_ run job (RunnerInput label cmd vis env dir stdin res prefix usage isatty foutputs))
 
-        def final _ = finalizeJob job outputs cleanable reality runnerError
+        def final _ =
+            withoutStepJobRequest (\_ finalizeJob job outputs cleanable reality runnerError)
 
         # Make sure we don't hash files before the job has stopped running
         def _ = waitJobMerged final job
@@ -344,7 +346,7 @@ def runAlways cmd env dir stdin res uusage foutputs vis keep run echo stdout std
         # Cache miss, or -c mode (TODO: determine checking is needed, compare output paths!)
         Pair Nil _ -> build Unit
 
-# Only run if the first four arguments differ
+# Only run if the first seven key arguments differ; the remaining arguments are auxiliary.
 target runOnce cmd env dir stdin vis isatty run \ res usage foutputs keep echo stdout stderr label =
     runAlways cmd env dir stdin res usage foutputs vis keep run echo stdout stderr label isatty
 
@@ -387,7 +389,8 @@ export def runJobImp label cmd env dir stdin res usage foutputs vis pers run (Lo
         isatty
 
 export def runJobWith (Runner _ run) (Plan label cmd vis env dir stdin stdout stderr echo pers res usage foutputs isatty) =
-    runJobImp label cmd env dir stdin res usage foutputs vis pers run echo stdout stderr isatty
+    enterStepJobRequest
+    (\_ runJobImp label cmd env dir stdin res usage foutputs vis pers run echo stdout stderr isatty)
 
 # Set the value of a tag on a Job
 # This is useful for post-build reflection into the database

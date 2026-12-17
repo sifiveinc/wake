@@ -1,0 +1,119 @@
+# Copyright 2026 SiFive, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You should have received a copy of LICENSE.Apache2 along with
+# this software. If not, you may obtain a copy at
+#
+#    https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+package wake
+
+# The explicitly chosen terminal outcome of a native step, not an aggregate job status.
+export data StepOutcome =
+    StepSucceeded
+    StepFailed
+    StepAborted
+
+# A native step is running until finished or aborted at main shutdown.
+export data StepState =
+    StepRunning
+    StepCompleted StepOutcome
+
+# One invocation-local Job occurrence; database job IDs alone do not identify occurrences.
+export tuple NativeJobOccurrence =
+    export OccurrenceId: Integer
+    export JobId: Integer
+    # Fixed at job creation/cache materialization; zero means no initiating step.
+    export InitiatingStepId: Integer
+
+# A snapshot of native step metadata. Jobs are memberships, not completion dependencies.
+# Timestamps are captured automatically by Wake from a run-anchored monotonic clock.
+export tuple NativeStepInfo =
+    export Id: Integer
+    export Name: String
+    export State: StepState
+    export Jobs: List NativeJobOccurrence
+    export AllocatedAt: Option Time
+    export BodyStartAt: Option Time
+    export EndAt: Option Time
+
+def nativeJobOccurrence (Pair occurrenceId (Pair jobId initiatingStepId)) =
+    NativeJobOccurrence occurrenceId jobId initiatingStepId
+
+def decodeStepInfo (Pair id (Pair name (Pair code (Pair jobs (Pair allocatedAt (Pair bodyStartAt endAt)))))) =
+    def state = match code
+        0 -> StepRunning
+        1 -> StepCompleted StepSucceeded
+        2 -> StepCompleted StepFailed
+        3 -> StepCompleted StepAborted
+        _ -> panic "Unknown native step state {str code}"
+
+    NativeStepInfo id name state (map nativeJobOccurrence jobs) allocatedAt bodyStartAt endAt
+
+def encodeStepOutcome = match _
+    StepSucceeded -> 1
+    StepFailed -> 2
+    StepAborted -> 3
+
+# Begin an invocation-local metadata-only step with the supplied display name,
+# then invoke body with its StepHandle. Does not install an ambient job request.
+export def withStep (name: String) (body: StepHandle => a): a =
+    (\_ \_ prim "step_begin_with") name body
+
+# Mark body start before evaluating body, finish on the body's outer Pass/Fail
+# without forcing nested fields or jobs, and return the original Result alongside
+# the post-finish NativeStepInfo snapshot.
+export def runStepBody (step: StepHandle) (body: Unit => Result a e): Pair (Result a e) NativeStepInfo =
+    def started = (\_ \_ prim "step_body_start_with") step body
+    def Pair result rawInfo = (\_ \_ prim "step_finish_result") step started
+
+    Pair result (decodeStepInfo rawInfo)
+
+# Finish a step with an explicit outcome, then invoke body. Unfinished steps are
+# aborted at main shutdown; a failed job may still be recovered.
+export def withFinishedStep (step: StepHandle) (outcome: StepOutcome) (body: Unit => a): a =
+    (\_ \_ \_ prim "step_finish_with") step (encodeStepOutcome outcome) body
+
+# Apply a deferred callback with a validated, pending request for this step.
+# Each public runJobWith entry accepts the pending request only for that job entry.
+# A valid same-Runtime handle may still establish origin after the step is terminal
+# without reopening it or changing its outcome. Omitted zero handles proceed silently
+# unattributed; foreign or invalid handles warn and proceed unattributed. Already
+# suspended requests retain their initiating ID after closure. No closure owns a request.
+export def withStepJobRequest (step: StepHandle) (body: Unit => a): a =
+    (\_ \_ prim "with_job_request_step") step body
+
+# Internal job boundaries: consume one pending request, or clear both ID and marker.
+def enterStepJobRequest (body: Unit => a): a =
+    (\_ \_ prim "job_request_entry") Unit body
+
+def withoutStepJobRequest (body: Unit => a): a =
+    (\_ \_ prim "without_job_request") Unit body
+
+# Associate a Job with a step, then invoke body with the same Job. Membership is
+# idempotent and can be added after the step is terminal; it never changes the job's
+# initiating ID.
+export def withAttachedStepJob (step: StepHandle) (job: Job) (body: Job => a): a =
+    (\_ \_ \_ prim "step_attach_job_with") step job body
+
+# Return the occurrence ID, database job ID, and fixed initiating step ID for a Job.
+# This is metadata inspection, not a job completion witness.
+export def getJobOccurrence (job: Job): NativeJobOccurrence =
+    def raw job = prim "job_occurrence"
+
+    nativeJobOccurrence (raw job)
+
+# Return a snapshot of the step's ID, name, state, associated job occurrences, and
+# automatic native timestamps. Inspecting membership neither joins jobs nor derives
+# the step's terminal outcome.
+export def getStepInfo (step: StepHandle): NativeStepInfo =
+    def raw step = prim "step_info"
+
+    decodeStepInfo (raw step)

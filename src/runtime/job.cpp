@@ -56,6 +56,7 @@
 #include "database.h"
 #include "prim.h"
 #include "status.h"
+#include "step.h"
 #include "types/data.h"
 #include "types/type.h"
 #include "util/execpath.h"
@@ -101,6 +102,7 @@ struct Job final : public GCObject<Job, Value> {
   Hash code;  // hash(dir, stdin, environ, cmdline)
   pid_t pid;
   long job;
+  JobOccurrenceId occurrence = 0;
   bool keep;
   std::string echo;
   std::string stream_out;
@@ -1473,6 +1475,8 @@ static PRIMFN(prim_job_create) {
   out->db->insert_job(dir->as_str(), cmd->as_str(), env->as_str(), stdin_file->as_str(),
                       hash.data[0], label->as_str(), stack.str(), mpz_cmp_si(is_atty, 0) != 0,
                       visible->as_str(), &out->job);
+  out->occurrence = runtime.record_job_occurrence(
+      out->job, scope->job_request_pending ? 0 : scope->job_request_step);
 
   RETURN(out);
 }
@@ -1562,13 +1566,15 @@ static PRIMFN(prim_job_cache) {
 
   Value *joblist;
   if (reuse.found && !jobtable->imp->check) {
-    String *label_s = String::alloc(runtime.heap, label);
+    String *label_s = String::claim(runtime.heap, label);
     Job *jobp =
         Job::claim(runtime.heap, jobtable->imp->db, label_s, dir, stdin_file, env, cmd, true,
                    STREAM_ECHO, STREAM_INFO, STREAM_WARNING, STREAM_INFO, STREAM_ERROR);
     jobp->state = STATE_FORKED | STATE_STDOUT | STATE_STDERR | STATE_RUNNER_OUT | STATE_RUNNER_ERR |
                   STATE_MERGED | STATE_FINISHED;
     jobp->job = job;
+    jobp->occurrence = runtime.record_job_occurrence(
+        job, scope->job_request_pending ? 0 : scope->job_request_step);
     jobp->record = reuse;
     // predict + reality unusued since Job not run
     jobp->report = reuse;
@@ -2060,7 +2066,48 @@ static PRIMFN(prim_access) {
   RETURN(claim_bool(runtime.heap, access(file->c_str(), mode) == 0));
 }
 
+static PRIMTYPE(type_step_attach_job_with) {
+  TypeVar fn(FN, 2);
+  return args.size() == 3 && args[0]->unify(Data::typeStepHandle) &&
+         args[1]->unify(Data::typeJob) && fn[0].unify(Data::typeJob) && fn[1].unify(*out) &&
+         args[2]->unify(fn);
+}
+
+static PRIMFN(prim_step_attach_job_with) {
+  EXPECT(3);
+  REQUIRE(typeid(*args[0]) == typeid(StepHandle));
+  auto *handle = static_cast<StepHandle *>(args[0]);
+  JOB(job, 1);
+  CLOSURE(callback, 2);
+  runtime.heap.reserve(Tuple::fulfiller_pads + Runtime::reserve_apply(callback->fun));
+  if (runtime.valid_step_handle(*handle)) {
+    runtime.attach_step_job(handle->step, job->occurrence);
+  } else if (handle->step) {
+    status_get_generic_stream(STREAM_WARNING)
+        << "Native steps: foreign or invalid job association ignored" << std::endl;
+  }
+  runtime.claim_apply(callback, job, scope->claim_fulfiller(runtime, output), scope);
+}
+
+static PRIMTYPE(type_job_occurrence) {
+  TypeVar occurrence;
+  job_occurrence_type(occurrence);
+  return args.size() == 1 && args[0]->unify(Data::typeJob) && out->unify(occurrence);
+}
+
+static PRIMFN(prim_job_occurrence) {
+  EXPECT(1);
+  JOB(job, 0);
+  auto occurrence =
+      runtime.occurrence_snapshot(job->occurrence).value_or(JobOccurrence{job->job, 0});
+  runtime.heap.reserve(reserve_job_occurrence());
+  RETURN(claim_job_occurrence(runtime.heap, job->occurrence, occurrence));
+}
+
 void prim_register_job(JobTable *jobtable, PrimMap &pmap) {
+  prim_register(pmap, "step_attach_job_with", prim_step_attach_job_with, type_step_attach_job_with,
+                PRIM_IMPURE);
+  prim_register(pmap, "job_occurrence", prim_job_occurrence, type_job_occurrence, PRIM_ORDERED);
   /*****************************************************************************************
    * These require a Job argument so won't get const-prop evaluated (they don't return)    *
    *****************************************************************************************/
