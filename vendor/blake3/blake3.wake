@@ -30,7 +30,7 @@ def compileAsm (variant: String) (asmFile: Path): Result (List Path) Error =
 
 # Get the list of SIMD assembly files based on architecture
 def blake3AsmFiles: List String =
-    if machine ==~ "x86_64" then
+    if machine ==* "x86_64" then
         "blake3_sse2_x86-64_unix.S",
         "blake3_sse41_x86-64_unix.S",
         "blake3_avx2_x86-64_unix.S",
@@ -43,9 +43,9 @@ def blake3AsmFiles: List String =
 # On x86_64: compile all C files except blake3_neon.c (ARM-only)
 # On ARM: compile all C files (including blake3_neon.c)
 def blake3CFilesRegex: RegExp =
-    if machine ==~ "x86_64" then
+    if machine ==* "x86_64" then
         `blake3(_dispatch|_portable)?\.c`
-    else if machine ==~ "aarch64" then
+    else if machine ==* "aarch64" then
         `blake3(_dispatch|_portable|_neon)?\.c`
     else
         # Fallback: just portable implementation
@@ -54,7 +54,7 @@ def blake3CFilesRegex: RegExp =
 # Get extra C flags based on architecture
 # On aarch64: need -DBLAKE3_USE_NEON=1 for the dispatch to use NEON
 def blake3ExtraCFlags: List String =
-    if machine ==~ "aarch64" then
+    if machine ==* "aarch64" then
         "-DBLAKE3_USE_NEON=1", Nil
     else
         Nil
