@@ -241,7 +241,7 @@ target writeImp inputs mode path content =
 
     # Source files should never be deleted so we check for this case
     def scan dir regexp = prim "sources"
-    def isSource = exists (_ ==~ path) (scan "." path.quote)
+    def isSource = exists (_ ==* path) (scan "." path.quote)
 
     require False = isSource
     else failWithError "Attempt to write over a source file"

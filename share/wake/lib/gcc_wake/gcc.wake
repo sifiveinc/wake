@@ -79,7 +79,7 @@ def doCompileC variant gcc flags headers cfile =
         require Some var = getenv "EMIT_COMPILE_COMMANDS"
         else False
 
-        var ==~ "1"
+        var ==* "1"
 
     def out =
         makeExecPlan cmdline (cfile, headers)

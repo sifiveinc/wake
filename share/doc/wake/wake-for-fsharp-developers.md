@@ -143,4 +143,4 @@ getNameFirst name: String = "John"
 
 ## Wake
 
-In Wake, there is no generic or structural equality. Thus, every type has its own operator comparison function. For `Integer`, it's `==`, and for `String`, one equality operator is `==~`.
+In Wake, there is no generic or structural equality. Thus, every type has its own operator comparison function. For `Integer`, it's `==`, and for `String`, one equality operator is `==*`.

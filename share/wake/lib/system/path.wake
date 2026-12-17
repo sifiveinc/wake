@@ -22,7 +22,7 @@ export def simplify (path: String): String =
     p path
 
 export def sortPaths (paths: List Path): List Path =
-    def fn a b = a.getPathName <=>~ b.getPathName
+    def fn a b = a.getPathName <=>* b.getPathName
 
     sortBy fn paths
 
@@ -62,7 +62,7 @@ export target whichInEnvPath (exec: String): Option String =
 
     def cmd = whichIn path exec
 
-    if cmd ==~ exec then None else Some cmd
+    if cmd ==* exec then None else Some cmd
 
 # Absolute path to the workspace root.
 # All paths in wake are relative to the workspace root; you probably just want "."

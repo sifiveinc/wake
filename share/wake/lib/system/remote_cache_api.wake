@@ -939,7 +939,7 @@ def jField (jvalue: JValue) (key: String) =
     require JObject obj = jvalue
     else failWithError "not an object"
 
-    require Some (Pair (Pair _ value) _) = find (_.getPairFirst ==~ key) obj
+    require Some (Pair (Pair _ value) _) = find (_.getPairFirst ==* key) obj
     else failWithError "key '{key}' not found"
 
     Pass value

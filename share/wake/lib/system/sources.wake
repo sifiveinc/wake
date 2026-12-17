@@ -137,7 +137,7 @@ export def claim (file: String): Result Path Error =
     def base = basename relPath
     def dir = dirname relPath
     def scan dir regexp = prim "sources"
-    def canBeSourced = exists (_ ==~ relPath) (scan dir base.quote)
+    def canBeSourced = exists (_ ==* relPath) (scan dir base.quote)
 
     require False = canBeSourced
     else failWithError "{file}: Is a source file, please use `source` or `sources` instead of `claim`"
