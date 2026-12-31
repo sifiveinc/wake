@@ -18,7 +18,8 @@ inline const char *getWriterPragmaSQL() {
   return "pragma journal_mode=wal;"         // Multiple readers + one writer concurrently
          "pragma auto_vacuum=incremental;"  // Enable incremental vacuuming
          "pragma locking_mode=normal;"      // Allow other connections
-         "pragma synchronous=0;";           // Faster writes (durability)
+         "pragma synchronous=0;"            // Faster writes (durability)
+         "pragma cache_size=-16384;";       // Cache up to 16MiB of pages (default is 2MiB)
 }
 
 // Database-level pragmas and schema DDL.
