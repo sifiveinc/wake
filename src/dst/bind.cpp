@@ -1222,7 +1222,7 @@ static std::unique_ptr<Expr> fracture(std::unique_ptr<Top> top) {
       std::vector<std::string> resolved_defs;
 
       for (auto &bind : gbinding.defs) {
-        if (bind.fragment.location().filename == filename) {
+        if (filename == bind.fragment.filename()) {
           resolved_defs.push_back(bind.name);
         }
       }
