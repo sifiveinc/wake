@@ -283,8 +283,20 @@ wcl::result<bool, CASError> Cas::materialize_blob(const ContentHash& hash,
                                                   time_t mtime_sec, long mtime_nsec) const {
   std::string src_path = blob_path(hash);
 
-  if (!fs::exists(src_path)) {
+  struct stat src_stat;
+  if (stat(src_path.c_str(), &src_stat) != 0) {
     return wcl::make_error<bool, CASError>(CASError::NotFound);
+  }
+
+  // On a cache hit the output is normally still in the workspace, exactly as it was left. Rewriting
+  // it would be wasted IO, so leave it alone if its metadata matches. This is the same mtime-based
+  // check used to decide whether a file needs to be rehashed.
+  struct stat dest_stat;
+  if ((mtime_sec != 0 || mtime_nsec != 0) && lstat(dest_path.c_str(), &dest_stat) == 0 &&
+      S_ISREG(dest_stat.st_mode) && dest_stat.st_size == src_stat.st_size &&
+      (dest_stat.st_mode & 07777) == (mode & 07777) && dest_stat.st_mtim.tv_sec == mtime_sec &&
+      dest_stat.st_mtim.tv_nsec == mtime_nsec) {
+    return wcl::make_result<bool, CASError>(true);
   }
 
   // Create parent directories if needed
